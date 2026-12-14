@@ -13,6 +13,17 @@ struct ArchivePeriod: Codable, Sendable { let start: String; let end: String }
 struct ArchiveHeader: Codable, Sendable { let place: String; let file: String; let focus: Double }
 struct ArchiveEvent: Codable, Sendable, Identifiable {
     let date: String; let title: String; let place: String; let note: String; let kind: String; let locationId: String?
+    private enum CodingKeys: String, CodingKey { case date, title, place, note, kind, locationId }
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        date = try fields.decode(String.self, forKey: .date)
+        title = try fields.decode(String.self, forKey: .title)
+        place = try fields.decode(String.self, forKey: .place)
+        // Historical events may omit observations. Their dates and titles remain required.
+        note = try fields.decodeIfPresent(String.self, forKey: .note) ?? ""
+        kind = try fields.decode(String.self, forKey: .kind)
+        locationId = try fields.decodeIfPresent(String.self, forKey: .locationId)
+    }
     var id: String { date + "|" + title + "|" + (locationId ?? "") }
     var hasGeographicPurpose: Bool {
         if ["Inicio", "Hallazgo", "Detención", "Desaparición"].contains(kind) { return true }
@@ -136,7 +147,31 @@ enum ArchiveDates {
             }
             for record in result.records { dossierAliases[record.id] = record.canonicalKey }
             payload = result
-        } catch { failure = "No se pudo abrir el archivo integrado: \(error.localizedDescription)" }
+        } catch let error as DecodingError {
+            failure = Self.catalogDiagnostic(error)
+        } catch {
+            failure = "No se pudo leer el catálogo integrado: \(error.localizedDescription)"
+        }
+    }
+    private static func catalogDiagnostic(_ error: DecodingError) -> String {
+        func path(_ keys: [CodingKey]) -> String {
+            keys.reduce("$") { value, key in
+                if let index = key.intValue { return value + "[\(index)]" }
+                return value + "." + key.stringValue
+            }
+        }
+        switch error {
+        case .keyNotFound(let key, let context):
+            return "El catálogo integrado tiene un campo obligatorio ausente: \(path(context.codingPath + [key]))."
+        case .valueNotFound(_, let context):
+            return "El catálogo integrado tiene un valor obligatorio vacío: \(path(context.codingPath))."
+        case .typeMismatch(_, let context):
+            return "El catálogo integrado contiene un tipo de dato incorrecto en \(path(context.codingPath))."
+        case .dataCorrupted(let context):
+            return "El catálogo integrado no tiene un formato válido en \(path(context.codingPath))."
+        @unknown default:
+            return "No se pudo interpretar el catálogo integrado."
+        }
     }
     func records(in section: ArchiveSection) -> [ArchiveRecord] { prepared.sections[section.rawValue] ?? [] }
     func person(_ id: String) -> ArchivePerson? { payload?.people[id] }
