@@ -1,0 +1,7 @@
+/Archive/
+/.build/
+/build/
+/*.xcodeproj/
+*.xcuserstate
+.DS_Store
+__pycache__/
